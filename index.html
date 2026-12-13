@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Çizgi İzleyen Robot · PID Simülatörü</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0e1729;color:#eaf2ff;font:16px system-ui}main{max-width:1080px;margin:auto;padding:32px 20px}h1{margin:0;font-size:clamp(25px,5vw,42px)}h2{margin:0 0 14px;font-size:18px}p{color:#becce1;line-height:1.5}.grid{display:grid;grid-template-columns:280px 1fr;gap:16px}.panel{background:#172339;border:1px solid #344460;border-radius:16px;padding:16px;min-width:0}label{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0}input,button,select{font:inherit;color:inherit;background:#213351;border:1px solid #6882a7;border-radius:7px;padding:7px}input{width:100px}button{cursor:pointer;margin:4px 0}button[type=submit]{background:#65ebce;color:#102436;font-weight:700}canvas{display:block;width:100%;height:auto;border-radius:8px;background:#101a2b}small{color:#becce1}.legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}@media(max-width:720px){.grid{grid-template-columns:1fr}}
+</style>
+<main>
+<h1>Çizgi İzleyen Robot</h1>
+<p>Aynı pistte iki PID ayarını dene. Robotun çizgiden ne kadar saptığını karşılaştır.</p>
+<div class="grid">
+<section class="panel">
+<h2>Robot ayarları</h2>
+<form id="settings">
+<label>Kp <input id="kp" type="number" value="0.08" min="0" max="5" step="any" required></label>
+<label>Ki <input id="ki" type="number" value="0" min="0" max="5" step="any" required></label>
+<label>Kd <input id="kd" type="number" value="1.8" min="0" max="20" step="any" required></label>
+<label>Temel PWM <input id="speed" type="number" value="75" min="20" max="130" step="1" required></label>
+<label>Pist <select id="track"><option value="gentle">Yumuşak viraj</option><option value="tight">Keskin viraj</option></select></label>
+<button type="submit">Başlat</button>
+<button type="button" id="pause">Duraklat</button>
+<button type="button" id="reset">Sıfırla</button>
+<button type="button" id="reference">Koşuyu referans al</button>
+</form>
+<p><small>Örnek ayar 75 temel PWM ve 130 PWM üst sınırıyla başlar. PID katsayıları bu simülasyonun örnekleme ölçeğine bağlıdır.</small></p>
+<p id="status" role="status"></p>
+<p id="metrics"></p>
+</section>
+<div class="panel">
+<h2>Pist ve sensörler</h2>
+<canvas id="course" width="660" height="275" aria-label="Robotun pistteki konumu ve beş sensör"></canvas>
+<p id="motors"></p>
+<h2>Çizgiden sapma</h2>
+<canvas id="plot" width="660" height="205" aria-label="Zamana göre işaretli sapma grafiği"></canvas>
+<div class="legend"><small style="color:#65ebce">● Son koşu</small><small style="color:#ffbf71">● Referans</small></div>
+</div></div>
+<p><strong>Ders deneyi.</strong> İlk koşuyu referans al. Kd değerini sıfırla ve aynı pistte tekrar başlat. Ortalama mutlak sapmayı ve çizginin kaybedilip kaybedilmediğini karşılaştır.</p>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const width = 660, stepTime = 0.02, teal = '#65ebce', amber = '#ffbf71';
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const center = (x, track) => track === 'tight'
+  ? 138 + 48 * Math.sin((x - 32) / 50)
+  : 138 + 50 * Math.sin((x - 32) / 92);
+let run, reference, running = false, previousTime = null, accumulator = 0;
+function newRun() {
+  const track = el('track').value;
+  return {track, x: 32, y: center(32, track) + 13, heading: 0, integral: 0,
+    priorError: null, samples: [], missed: 0, left: 0, right: 0,
+    kp: +el('kp').value, ki: +el('ki').value, kd: +el('kd').value, speed: +el('speed').value};
+}
+function sensors(state) {
+  const {x,y,heading} = state;
+  return [-24,-12,0,12,24].map(offset => {
+    const sx = x + 19 * Math.cos(heading) - offset * Math.sin(heading);
+    const sy = y + 19 * Math.sin(heading) + offset * Math.cos(heading);
+    const intensity = Math.max(0, 1 - Math.abs(sy - center(sx,state.track)) / 12);
+    return {sx,sy,offset,intensity};
+  });
+}
+function advance(state) {
+  const readings = sensors(state);
+  const sum = readings.reduce((total,r) => total + r.intensity,0);
+  state.missed = sum ? 0 : state.missed + 1;
+  const error = sum ? readings.reduce((total,r) => total + r.offset*r.intensity,0)/sum
+    : Math.sign(state.priorError || 1)*24;
+  state.integral = clamp(state.integral + error * stepTime,-60,60);
+  const difference = state.priorError === null ? 0 : error - state.priorError;
+  state.priorError = error;
+  const correction = state.kp*error*12 + state.ki*state.integral + state.kd*difference*2;
+  state.left = clamp(state.speed + correction,0,130);
+  state.right = clamp(state.speed - correction,0,130);
+  const speed = (state.left + state.right)*0.48;
+  state.heading += (state.left-state.right)*0.033*stepTime;
+  state.x += Math.cos(state.heading)*speed*stepTime;
+  state.y += Math.sin(state.heading)*speed*stepTime;
+  state.samples.push(state.y-center(state.x,state.track));
+  if (state.missed >= 25) return 'Robot çizgiyi kaybetti.';
+  if (state.x >= 627) return 'Robot pisti tamamladı.';
+  if (state.x < 5 || state.y < 5 || state.y > 270 || state.samples.length >= 1750) return 'Koşu sınırına ulaşıldı.';
+  return '';
+}
+function stroke(ctx, points, color, thickness) {
+  if (!points.length) return;
+  ctx.beginPath();
+  points.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+  ctx.strokeStyle=color;
+  ctx.lineWidth=thickness;
+  ctx.stroke();
+}
+function average(samples) {
+  return samples.length ? (samples.reduce((sum,n)=>sum+Math.abs(n),0)/samples.length).toFixed(1) : '—';
+}
+function draw() {
+  const c=el('course').getContext('2d');
+  c.clearRect(0,0,660,275);
+  stroke(c,Array.from({length:331},(_,i)=>[i*2,center(i*2,run.track)]),'#e0e9f5',11);
+  c.save();
+  c.translate(run.x,run.y);
+  c.rotate(run.heading);
+  c.fillStyle='#65ebce';
+  c.fillRect(-14,-13,29,26);
+  c.fillStyle='#314c67';
+  c.fillRect(-12,-18,22,5);
+  c.fillRect(-12,13,22,5);
+  c.restore();
+  sensors(run).forEach(({sx,sy,intensity})=>{
+    c.beginPath(); c.arc(sx,sy,3.6,0,Math.PI*2);
+    c.fillStyle=intensity?'#ffbf71':'#6988a9';c.fill();
+  });
+  const g=el('plot').getContext('2d');
+  g.clearRect(0,0,660,205);
+  const baseline=100, maxValues=Math.max(250,run.samples.length,reference?.samples.length||0);
+  const refSamples=reference?.samples||[];
+  const range=Math.max(30,Math.ceil(Math.max(...run.samples.map(Math.abs),...refSamples.map(Math.abs),0)/10)*10);
+  g.font='13px system-ui';
+  g.fillStyle='#becce1';
+  for (const value of [range,0,-range]) {
+    const y=baseline-value/range*72;
+    stroke(g,[[44,y],[645,y]],'#425576',1);
+    g.fillText(String(value),8,y+4);
+  }
+  g.fillText('Sapma (px)',8,15);
+  g.fillText('0 sn',44,193);
+  g.fillText((maxValues*stepTime).toFixed(1)+' sn',594,193);
+  const curve=(samples,color)=>stroke(g,samples.map((v,i)=>[44+i/maxValues*601,baseline-v/range*72]),color,2);
+  curve(refSamples,amber);
+  curve(run.samples,teal);
+  el('motors').textContent='Sol PWM '+Math.round(run.left)+' · Sağ PWM '+Math.round(run.right);
+  el('metrics').textContent='Ortalama mutlak sapma · '+average(run.samples)+' px'+(reference?' · Referans '+average(refSamples)+' px':'');
+  el('reference').disabled=!run.samples.length||running;
+}
+function frame(time) {
+  if (!running) return;
+  const elapsed = previousTime === null ? 0 : Math.min((time-previousTime)/1000,0.1);
+  previousTime=time;
+  accumulator+=elapsed;
+  while (accumulator >= stepTime && running) {
+    accumulator-=stepTime;
+    const result=advance(run);
+    if (result) {running=false;el('status').textContent=result;el('pause').textContent='Duraklat';}
+  }
+  draw();
+  if (running) animation=requestAnimationFrame(frame);
+}
+let animation;
+function startFrames() {
+  cancelAnimationFrame(animation);
+  previousTime=null;accumulator=0;running=true;
+  animation=requestAnimationFrame(frame);
+}
+function stopFrames() { running=false; cancelAnimationFrame(animation); }
+el('settings').onsubmit=event=>{
+  event.preventDefault();
+  run=newRun();
+  if (reference?.track !== run.track) reference=null;
+  el('pause').textContent='Duraklat';
+  el('status').textContent='Koşu devam ediyor.';
+  startFrames();draw();
+};
+let paused=false;
+el('settings').addEventListener('submit',()=>{paused=false;});
+el('pause').onclick=()=>{
+  if(running){stopFrames();paused=true;el('pause').textContent='Devam et';el('status').textContent='Duraklatıldı.';}
+  else if(paused){paused=false;startFrames();el('pause').textContent='Duraklat';el('status').textContent='Koşu devam ediyor.';}
+  draw();
+};
+el('reset').onclick=()=>{
+  stopFrames();paused=false;reference=null;run=newRun();
+  el('pause').textContent='Duraklat';el('status').textContent='Başlamaya hazır.';draw();
+};
+el('track').onchange=el('reset').onclick;
+el('reference').onclick=()=>{
+  if (running||!run.samples.length) return;
+  reference={track:run.track,samples:[...run.samples]};
+  el('status').textContent='Koşu referans olarak kaydedildi.';draw();
+};
+run=newRun();el('status').textContent='Başlamaya hazır.';draw();
+</script>
+</html>
