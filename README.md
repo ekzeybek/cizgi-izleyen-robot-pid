@@ -14,3 +14,4 @@ Simülasyonda sensörler çizginin konumunu tahmin eder. Kp anlık hataya, Ki bi
 Katkı vermek için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın.
 
 Lisans: 0BSD.
+
