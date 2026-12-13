@@ -1,5 +1,7 @@
 # Çizgi İzleyen Robot PID Simülatörü
 
+**Canlı demo:** https://ekzeybek.github.io/cizgi-izleyen-robot-pid/
+
 Beş sensörlü çizgi izleyen robotun PID ayarlarını tarayıcıda deneyin. Kurulum veya internet bağlantısı gerekmez.
 
 1. `index.html` dosyasını tarayıcıda açın.
@@ -9,6 +11,6 @@ Beş sensörlü çizgi izleyen robotun PID ayarlarını tarayıcıda deneyin. Ku
 
 Simülasyonda sensörler çizginin konumunu tahmin eder. Kp anlık hataya, Ki biriken hataya, Kd ise iki örnek arasındaki hata değişimine tepki verir. Model sabit 20 ms adım kullanır ve PWM değerlerini 0–130 aralığında sınırlar. Motor ataleti, kayma ve fiziksel sensör gürültüsü modellenmez. Katsayıları gerçek bir robota aktarmadan önce yeniden ayarlayın.
 
-GitHub'da yayımlamak için bu üç dosyayı ayrı bir açık kaynak deposunun köküne koyabilirsiniz.
+Katkı vermek için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın.
 
 Lisans: 0BSD.
